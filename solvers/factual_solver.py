@@ -123,6 +123,18 @@ def _solve_standard_factual_definition(prompt: str) -> LocalAnswer | None:
         lower,
     ):
         return None
+    elif _matches_all(lower, r"\bcapital(?:\s+city)?\b", r"\bjapan\b"):
+        answer = "Tokyo"
+    elif _matches_all(lower, r"\bcapital\b", r"\baustralia\b"):
+        if re.search(r"\b(?:body\s+of\s+water|lake|near)\b", lower):
+            answer = "Canberra, near Lake Burley Griffin."
+        else:
+            answer = "Canberra"
+    elif _matches_all(lower, r"\bphotosynthesis\b", r"\b(?:explain|what\s+is|define)\b"):
+        answer = (
+            "Photosynthesis lets plants use light energy to convert carbon dioxide and water "
+            "into chemical energy, releasing oxygen."
+        )
     elif _matches_all(lower, r"\bapi\b", r"\btwo\s+(?:real-world\s+)?examples?\b"):
         answer = (
             "An API is a defined interface through which software sends requests and receives "

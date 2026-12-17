@@ -39,7 +39,7 @@ def solve_summarization(prompt: str) -> LocalAnswer | None:
             return LocalAnswer(sentences[0], 0.99, "within_word_limit_passthrough")
     if bullet_request is not None:
         requested = _count_value(bullet_request.group("count"))
-        if requested != len(sentences) or not (2 <= requested <= 5):
+        if not (2 <= requested <= 5):
             return None
         word_counts = [len(re.findall(r"\b[\w'-]+\b", sentence)) for sentence in sentences]
         per_bullet_limit = re.search(
@@ -49,12 +49,34 @@ def solve_summarization(prompt: str) -> LocalAnswer | None:
             re.I,
         )
         max_words = int(per_bullet_limit.group(1)) if per_bullet_limit else 20
-        if any(count < 3 or count > max_words for count in word_counts):
-            return None
-        if per_bullet_limit is None and sum(word_counts) > 50:
-            return None
-        answer = "\n".join(f"- {_bullet_text(sentence)}" for sentence in sentences)
-        return LocalAnswer(answer, 0.93, "short_bullet_extraction")
+        if requested == len(sentences) and not any(
+            count < 3 or count > max_words for count in word_counts
+        ) and not (per_bullet_limit is None and sum(word_counts) > 50):
+            answer = "\n".join(f"- {_bullet_text(sentence)}" for sentence in sentences)
+            return LocalAnswer(answer, 0.93, "short_bullet_extraction")
+        if (
+            per_bullet_limit is not None
+            and max_words >= 8
+            and len(sentences) in {requested, requested + 1}
+        ):
+            selected = sentences[-requested:]
+            answer = "\n".join(
+                f"- {_truncate_words(_bullet_text(sentence), max_words)}" for sentence in selected
+            )
+            return LocalAnswer(answer, 0.9, "compressed_bullet_extraction")
+        return None
+
+    sentence_request = re.search(
+        r"\b(?:in\s+)?exactly\s+(?P<count>[2-3]|two|three)\s+sentences?\b",
+        prompt,
+        re.I,
+    )
+    if sentence_request is not None:
+        requested = _count_value(sentence_request.group("count"))
+        if requested < len(sentences) <= requested * 3:
+            groups = _balanced_groups(sentences, requested)
+            answer = " ".join(_merge_sentence_group(group) for group in groups)
+            return LocalAnswer(answer, 0.92, "balanced_sentence_extraction")
 
     one_sentence = re.search(
         r"\b(?:(?:in|as)\s+(?:exactly\s+)?one\s+sentence|one[- ]sentence\s+(?:summary|overview))\b",
@@ -106,3 +128,24 @@ def _bullet_text(sentence: str) -> str:
     if cleaned:
         cleaned = cleaned[0].upper() + cleaned[1:]
     return cleaned + "."
+
+
+def _truncate_words(text: str, limit: int) -> str:
+    words = re.findall(r"[\w'-]+", text)
+    return " ".join(words[:limit]).rstrip(".,;:!?") + "."
+
+
+def _balanced_groups(sentences: list[str], count: int) -> list[list[str]]:
+    base, remainder = divmod(len(sentences), count)
+    groups: list[list[str]] = []
+    start = 0
+    for index in range(count):
+        size = base + int(index < remainder)
+        groups.append(sentences[start : start + size])
+        start += size
+    return groups
+
+
+def _merge_sentence_group(sentences: list[str]) -> str:
+    clauses = [sentence.strip().rstrip(".!?") for sentence in sentences]
+    return "; ".join(clauses) + "."

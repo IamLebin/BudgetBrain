@@ -243,7 +243,12 @@ def _target_text(prompt: str) -> str:
     if pieces:
         return pieces[-1]
     parts = re.split(r":\s*", prompt, maxsplit=1)
-    return parts[-1]
+    body = parts[-1].strip()
+    return re.split(
+        r"(?<=[.!?])\s+(?=(?:Return|Output|Format|Use)\b)",
+        body,
+        maxsplit=1,
+    )[0]
 
 
 def _extract_entities(text: str) -> tuple[list[dict[str, str]], bool]:

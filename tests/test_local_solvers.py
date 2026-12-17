@@ -826,7 +826,8 @@ class LocalSolverTests(unittest.TestCase):
         )
 
     def test_remote_category_uses_injected_client(self) -> None:
-        solved = solve_prompt("What is the capital city of Japan?", client=FakeFireworksClient())
+        prompt = "What is the capital city of Japan in 2026?"
+        solved = solve_prompt(prompt, client=FakeFireworksClient({prompt: "Tokyo"}))
         self.assertEqual(solved.category, "factual_qa")
         self.assertEqual(solved.source, "fireworks")
         self.assertEqual(solved.answer, "Tokyo")

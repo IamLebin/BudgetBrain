@@ -54,11 +54,16 @@ REMOTE_FIRST_LOCAL_METHODS = {
         "factual_neutral",
         "forced_binary_lexicon",
         "mixed_contrast_reason",
+        "reasoned_contrast",
+        "reasoned_lexicon",
+        "sarcastic_negative_reason",
         "strong_single_lexicon",
         "strong_unanimous_lexicon",
     },
     "summarization": {
         "already_one_sentence",
+        "balanced_sentence_extraction",
+        "compressed_bullet_extraction",
         "short_bullet_extraction",
         "short_source_passthrough",
         "two_sentence_join",
@@ -78,11 +83,16 @@ VERIFIED_LOCAL_METHODS = {
         "factual_neutral": 0.92,
         "forced_binary_lexicon": 0.97,
         "mixed_contrast_reason": 0.99,
+        "reasoned_contrast": 0.92,
+        "reasoned_lexicon": 0.92,
+        "sarcastic_negative_reason": 0.97,
         "strong_single_lexicon": 0.93,
         "strong_unanimous_lexicon": 0.97,
     },
     "summarization": {
         "already_one_sentence": 0.92,
+        "balanced_sentence_extraction": 0.92,
+        "compressed_bullet_extraction": 0.9,
         "short_bullet_extraction": 0.93,
         "short_source_passthrough": 0.99,
         "two_sentence_join": 0.96,
@@ -197,7 +207,12 @@ def _can_use_local(prompt: str, category: str, method: str, confidence: float) -
         "stdlib_http_status",
         "stdlib_python_exception",
     }
-    exact_sentiment_explanation = category == "sentiment" and method == "mixed_contrast_reason"
+    exact_sentiment_explanation = category == "sentiment" and method in {
+        "mixed_contrast_reason",
+        "reasoned_contrast",
+        "reasoned_lexicon",
+        "sarcastic_negative_reason",
+    }
     if explanation_requested and not (exact_factual_explanation or exact_sentiment_explanation):
         return False
     if category in LOCAL_MIN_CONFIDENCE:
@@ -207,7 +222,7 @@ def _can_use_local(prompt: str, category: str, method: str, confidence: float) -
     if threshold is None or confidence < threshold:
         return False
     if category == "ner" and re.search(
-        r"\b(?:table|csv|yaml|xml|markdown|one\s+per\s+line)\b",
+        r"\b(?:table|csv|yaml|xml|markdown)\b",
         prompt,
         re.I,
     ):
@@ -222,6 +237,7 @@ def _format_local_answer(prompt: str, category: str, method: str, answer: str) -
             cleaned = re.sub(r'("label"\s*:\s*")ORG("\s*)', r"\1ORGANIZATION\2", cleaned)
         if re.search(
             r"\blabel\s+(?:each|them|entities?)\s+as\b|"
+            r"\bone\s+(?:entity\s+)?per\s+line\b|\btext\s*:\s*type\b|"
             r"\bPERSON\b.{0,80}\bORGANIZATION\b.{0,80}\bLOCATION\b.{0,80}\bDATE\b",
             prompt,
             re.I | re.S,

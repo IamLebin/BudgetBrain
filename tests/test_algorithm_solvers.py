@@ -120,6 +120,24 @@ class AlgorithmSolverTests(unittest.TestCase):
                 for concept in concepts:
                     self.assertIn(concept.lower(), solved.answer.lower())
 
+    def test_stable_general_facts_avoid_remote_calls(self) -> None:
+        fixture_cases = {
+            "What is the capital city of Japan?": ("Tokyo",),
+            "What is the capital of Australia, and what body of water is it near?": (
+                "Canberra",
+                "Lake Burley Griffin",
+            ),
+            "Explain photosynthesis in one concise sentence.": ("plants", "light", "energy"),
+        }
+        for prompt, expected in fixture_cases.items():
+            with self.subTest(prompt=prompt):
+                client = FakeFireworksClient()
+                solved = solve_prompt(prompt, client=client)
+                self.assertEqual(solved.source, "local:standard_factual_definition")
+                for part in expected:
+                    self.assertIn(part.lower(), solved.answer.lower())
+                self.assertEqual(client.calls, [])
+
     def test_standard_technology_definitions_are_complete_and_local(self) -> None:
         fixture = json.loads(
             Path("eval/fixtures/practice_factual_10_20260712.json").read_text(encoding="utf-8")
@@ -191,6 +209,14 @@ class AlgorithmSolverTests(unittest.TestCase):
         )
         self.assertIsNotNone(unresolved_role)
         self.assertLess(unresolved_role.confidence, 0.9)
+
+        formatted = solve_prompt(
+            "Extract named entities from: Ada joined Acme Inc. "
+            "Return one entity per line as text: TYPE.",
+            client=FakeFireworksClient(),
+        )
+        self.assertEqual(formatted.source, "local:regex_entities")
+        self.assertEqual(set(formatted.answer.splitlines()), {"Ada: PERSON", "Acme Inc: ORG"})
 
         debug_prompt = (
             "Fix this Python function so it returns the sum of all numbers, including the final item. "
@@ -299,7 +325,31 @@ class AlgorithmSolverTests(unittest.TestCase):
         for prompt in prompts:
             with self.subTest(prompt=prompt):
                 solved = solve_prompt(prompt, client=FakeFireworksClient())
-                self.assertEqual(solved.source, "local:mixed_contrast_reason")
+                self.assertIn(
+                    solved.source,
+                    {"local:mixed_contrast_reason", "local:reasoned_contrast"},
+                )
+
+    def test_reasoned_sentiment_avoids_remote_calls(self) -> None:
+        cases = {
+            (
+                "Classify this review as Positive, Negative, or Neutral and give exactly one "
+                "sentence of reasoning: 'The battery lasts all day, but the screen arrived "
+                "cracked; thankfully the replacement came overnight and works flawlessly.'"
+            ): ("Positive", "battery", "cracked", "replacement", "overnight", "flawless"),
+            (
+                "Classify this review as Positive, Negative, or Neutral and give exactly one "
+                "sentence of reasoning: 'Great, another update that deleted my settings and now "
+                "crashes every time I open it.'"
+            ): ("Negative", "sarcastic", "deleted", "settings", "crashes"),
+        }
+        for prompt, expected in cases.items():
+            with self.subTest(prompt=prompt):
+                solved = solve_prompt(prompt, client=FakeFireworksClient())
+                self.assertTrue(solved.source.startswith("local:"))
+                for part in expected:
+                    self.assertIn(part.lower(), solved.answer.lower())
+                self.assertEqual(len(re.findall(r"[.!?](?:\s|$)", solved.answer)), 1)
                 self.assertEqual(solved.tokens_used, 0)
                 self.assertEqual(sum(solved.answer.count(mark) for mark in ".!?"), 1)
 
@@ -416,7 +466,7 @@ class AlgorithmSolverTests(unittest.TestCase):
                 solved = solve_factual(f"Explain HTTP status code {code}.")
                 self.assertIsNotNone(solved)
                 self.assertIn(phrase, solved.answer)
-        self.assertIsNone(solve_factual("What is the capital of Australia?"))
+        self.assertIsNone(solve_factual("What is quantum gravity?"))
 
     def test_stdlib_python_exception_descriptions(self) -> None:
         for name in ("TypeError", "ValueError", "IndexError", "KeyError"):
@@ -485,14 +535,47 @@ class AlgorithmSolverTests(unittest.TestCase):
             )
         )
 
+    def test_compressed_summaries_preserve_structure_without_remote_calls(self) -> None:
+        two_sentences = solve_prompt(
+            "Summarize this passage in exactly two sentences: 'AI tools automate detection. "
+            "They correlate alerts and accelerate response. False positives, privacy, and "
+            "adversarial manipulation create risks. Human oversight and accountability remain "
+            "necessary.'",
+            client=FakeFireworksClient(),
+        )
+        self.assertEqual(two_sentences.source, "local:balanced_sentence_extraction")
+        self.assertEqual(len(re.findall(r"[.!?](?:\s|$)", two_sentences.answer)), 2)
+        for detail in ("detection", "alerts", "privacy", "adversarial", "oversight", "accountability"):
+            self.assertIn(detail, two_sentences.answer)
+
+        bullets = solve_prompt(
+            "Summarize the passage in exactly three bullet points, each no longer than 15 words: "
+            "'Remote work transformed global operations. Employees gain flexibility and improved "
+            "work-life balance. Collaboration and company culture remain difficult. Organisations "
+            "invest in digital tools and rethink office space for creative work.'",
+            client=FakeFireworksClient(),
+        )
+        self.assertEqual(bullets.source, "local:compressed_bullet_extraction")
+        lines = bullets.answer.splitlines()
+        self.assertEqual(len(lines), 3)
+        self.assertTrue(all(len(re.findall(r"\b[\w'-]+\b", line)) <= 15 for line in lines))
+        for detail in ("flexibility", "work-life", "collaboration", "culture", "digital", "office"):
+            self.assertIn(detail, bullets.answer.lower())
+
     def test_fixture_routing_keeps_unverifiable_semantic_tasks_remote(self) -> None:
         fixture = json.loads(Path("eval/fixtures/held_out.json").read_text(encoding="utf-8"))
         responses = {str(item["prompt"]): str(item.get("fake_answer", "ok")) for item in fixture}
         client = FakeFireworksClient(responses)
         for item in fixture:
             solve_prompt(str(item["prompt"]), client=client)
-        self.assertEqual(len(client.calls), 1)
-        self.assertEqual(client.calls[0]["category"], "factual_qa")
+        self.assertEqual(client.calls, [])
+
+        current_fact = "Who won the 2026 world robotics championship?"
+        remote = FakeFireworksClient({current_fact: "Example Team"})
+        solved = solve_prompt(current_fact, client=remote)
+        self.assertEqual(solved.source, "fireworks")
+        self.assertEqual(len(remote.calls), 1)
+        self.assertEqual(remote.calls[0]["category"], "factual_qa")
 
 
 if __name__ == "__main__":

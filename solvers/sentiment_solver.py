@@ -127,8 +127,8 @@ NEGATION_BOUNDARIES = {".", "!", "?", ";", ",", "but", "however", "although", "y
 
 def solve_sentiment(prompt: str) -> LocalAnswer | None:
     instruction = prompt.split(":", maxsplit=1)[0]
-    if re.search(r"\b(justify|explain|reason|why)\b", instruction, re.I):
-        return _solve_mixed_contrast_reason(prompt)
+    if re.search(r"\b(justify|explain|reason(?:ing)?|why)\b", instruction, re.I):
+        return _solve_reasoned_sentiment(prompt)
 
     text = _strip_instruction(prompt)
     if any(
@@ -224,26 +224,67 @@ def solve_sentiment(prompt: str) -> LocalAnswer | None:
 
 
 def _solve_mixed_contrast_reason(prompt: str) -> LocalAnswer | None:
+    return _solve_reasoned_sentiment(prompt)
+
+
+def _solve_reasoned_sentiment(prompt: str) -> LocalAnswer | None:
     instruction = prompt.split(":", maxsplit=1)[0]
     if not re.search(r"\b(?:one|1)[- ]sentence\b", instruction, re.I):
         return None
     text = _strip_instruction(prompt).strip()
+    positive, negative = _simple_polarity(text)
+    if negative and re.search(
+        r"^(?:just\s+)?(?:great|wonderful|perfect|fantastic)\b.{0,50}\b(?:another|again)\b|"
+        r"\b(?:yeah\s+right|as\s+if|thanks\s+a\s+lot)\b",
+        text,
+        re.I,
+    ):
+        detail = _sentiment_clause(text)
+        return LocalAnswer(
+            f"Negative — the positive wording is sarcastic because {detail[0].lower() + detail[1:]}.",
+            0.97,
+            "sarcastic_negative_reason",
+        )
+
     parts = re.split(r"\s*\b(?:but|however|although|yet)\b\s*", text, maxsplit=1, flags=re.I)
-    if len(parts) != 2:
-        return None
-    left, right = (_sentiment_clause(part) for part in parts)
-    if not left or not right:
-        return None
-    left_positive, left_negative = _simple_polarity(left)
-    right_positive, right_negative = _simple_polarity(right)
-    if not ((left_positive and right_negative) or (left_negative and right_positive)):
-        return None
-    label = "Mixed" if re.search(r"\bmixed\b", instruction, re.I) else "Neutral"
-    return LocalAnswer(
-        f"{label} — the review contrasts {left} with {right}.",
-        0.99,
-        "mixed_contrast_reason",
-    )
+    if len(parts) == 2:
+        left, right = (_sentiment_clause(part) for part in parts)
+        if not left or not right:
+            return None
+        left_positive, left_negative = _simple_polarity(left)
+        right_positive, right_negative = _simple_polarity(right)
+        if (left_positive or left_negative) and (right_positive or right_negative):
+            allowed = {
+                label.lower()
+                for label in re.findall(r"\b(?:positive|negative|neutral|mixed)\b", instruction, re.I)
+            }
+            resolved_positive = right_positive and bool(
+                re.search(
+                    r"\b(?:thankfully|honestly|replacement|resolved|fixed|flawless|"
+                    r"works?\s+perfectly|within\s+an?\s+hour|under\s+\d+\s+minutes?)\b",
+                    right,
+                    re.I,
+                )
+            )
+            if resolved_positive and "positive" in allowed:
+                label = "Positive"
+            elif "mixed" in allowed:
+                label = "Mixed"
+            elif "neutral" in allowed:
+                label = "Neutral"
+            else:
+                label = "Positive" if right_positive and not right_negative else "Negative"
+            return LocalAnswer(
+                f"{label} — although {left}, {right}.",
+                0.92,
+                "reasoned_contrast",
+            )
+
+    if positive != negative:
+        label = "Positive" if positive else "Negative"
+        detail = _sentiment_clause(text)
+        return LocalAnswer(f"{label} — {detail}.", 0.92, "reasoned_lexicon")
+    return None
 
 
 def _sentiment_clause(text: str) -> str:
@@ -253,7 +294,12 @@ def _sentiment_clause(text: str) -> str:
 def _simple_polarity(text: str) -> tuple[bool, bool]:
     words = set(re.findall(r"[a-z']+", text.lower()))
     positive = bool(words & POSITIVE) or bool(
-        re.search(r"\b(?:works?|worked|working|runs?|ran|functions?|operates?)\s+perfectly\b", text, re.I)
+        re.search(
+            r"\b(?:works?|worked|working|runs?|ran|functions?|operates?)\s+perfectly\b|"
+            r"\blasts?\s+all\s+day\b|\bset\s+up\s+in\s+under\b|\bwithin\s+an?\s+hour\b",
+            text,
+            re.I,
+        )
     )
     negative = bool(words & NEGATIVE) or bool(
         re.search(r"\b(?:broke|breaks|could\s+barely|can\s+barely)\b", text, re.I)
